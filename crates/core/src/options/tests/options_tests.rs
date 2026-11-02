@@ -322,6 +322,7 @@ fn shared_options_yaml_round_trip() {
         output: Some(PathBuf::from("/data/output")),
         verbosity: Some(Verbosity::Debug),
         log_time: Some(TimeFormat::Elapsed),
+        ..SharedOptionsPartial::default()
     };
 
     // Act
@@ -729,8 +730,24 @@ fn qbit_options_validate_connection_missing_credentials() {
         errors,
         vec![
             OptionIssue::required("qbit_username"),
-            OptionIssue::required("qbit_password")
+            OptionIssue::required_one_of(&["qbit_password", "qbit_password_file"])
         ]
+    );
+}
+
+/// Verify `QbitOptions::validate_connection` names both options when the URL is missing.
+#[test]
+fn qbit_options_validate_connection_missing_url() {
+    let options = QbitOptions {
+        qbit_url: None,
+        qbit_username: Some("user".to_owned()),
+        qbit_password: Some("hunter2".to_owned()),
+    };
+    let mut validator = OptionsValidator::new();
+    options.validate_connection(&mut validator);
+    assert_eq!(
+        validator.into_issues(),
+        vec![OptionIssue::required_one_of(&["qbit_url", "qbit_url_file"])]
     );
 }
 
@@ -755,6 +772,7 @@ fn qbit_options_trailing_slash() {
         qbit_url: Some("http://localhost:7476/proxy/abc123/".to_owned()),
         qbit_username: mock.qbit_username,
         qbit_password: mock.qbit_password,
+        ..QbitOptionsPartial::default()
     };
     let result = partial.resolve();
     let errors = result.expect_err("should reject trailing slash");
@@ -808,4 +826,267 @@ fn options_provider_register_no_yaml() {
 
     // Assert
     assert!(!provider.has_errors());
+}
+
+/// Verify `api_key_file` is read and its trailing newline trimmed.
+#[test]
+fn shared_options_partial_resolve_api_key_file() {
+    // Arrange
+    let dir = TempDirectory::create("shared_options_partial_resolve_api_key_file");
+    let path = dir.join("api_key");
+    write(&path, "secret\n").expect("should write secret file");
+    let partial = SharedOptionsPartial {
+        api_key: None,
+        api_key_file: Some(path),
+        ..valid_shared_options_with_output(".")
+    };
+
+    // Act
+    let resolved = partial.resolve().expect("should resolve");
+
+    // Assert
+    assert_eq!(resolved.api_key, "secret");
+}
+
+/// Verify a Windows line ending is trimmed from `api_key_file`.
+#[test]
+fn shared_options_partial_resolve_api_key_file_crlf() {
+    // Arrange
+    let dir = TempDirectory::create("shared_options_partial_resolve_api_key_file_crlf");
+    let path = dir.join("api_key");
+    write(&path, "secret\r\n").expect("should write secret file");
+    let partial = SharedOptionsPartial {
+        api_key: None,
+        api_key_file: Some(path),
+        ..valid_shared_options_with_output(".")
+    };
+
+    // Act
+    let resolved = partial.resolve().expect("should resolve");
+
+    // Assert
+    assert_eq!(resolved.api_key, "secret");
+}
+
+/// Verify a missing `api_key_file` is reported against `api_key_file`.
+#[test]
+fn shared_options_partial_resolve_api_key_file_missing() {
+    // Arrange
+    let path = PathBuf::from("/no/such/secret/api_key");
+    let partial = SharedOptionsPartial {
+        api_key: None,
+        api_key_file: Some(path.clone()),
+        ..valid_shared_options_with_output(".")
+    };
+
+    // Act
+    let errors = partial.resolve().expect_err("should reject missing file");
+
+    // Assert
+    assert_eq!(
+        errors,
+        vec![OptionIssue::file_not_found("api_key_file", &path)]
+    );
+}
+
+/// Verify an `api_key_file` containing only whitespace is rejected.
+#[test]
+fn shared_options_partial_resolve_api_key_file_empty() {
+    // Arrange
+    let dir = TempDirectory::create("shared_options_partial_resolve_api_key_file_empty");
+    let path = dir.join("api_key");
+    write(&path, "\n").expect("should write secret file");
+    let partial = SharedOptionsPartial {
+        api_key: None,
+        api_key_file: Some(path),
+        ..valid_shared_options_with_output(".")
+    };
+
+    // Act
+    let errors = partial.resolve().expect_err("should reject empty file");
+
+    // Assert
+    assert_eq!(errors.len(), 1);
+    let issue = errors.first().expect("should have one issue");
+    assert_eq!(issue.kind, OptionIssueKind::FileInvalid);
+    assert_eq!(issue.keys, vec!["api_key_file".to_owned()]);
+}
+
+/// Verify an `api_key_file` that can't be read as a file is rejected.
+#[test]
+fn shared_options_partial_resolve_api_key_file_directory() {
+    // Arrange
+    let dir = TempDirectory::create("shared_options_partial_resolve_api_key_file_directory");
+    let partial = SharedOptionsPartial {
+        api_key: None,
+        api_key_file: Some(dir.to_path_buf()),
+        ..valid_shared_options_with_output(".")
+    };
+
+    // Act
+    let errors = partial.resolve().expect_err("should reject directory");
+
+    // Assert
+    assert_eq!(errors.len(), 1);
+    let issue = errors.first().expect("should have one issue");
+    assert_eq!(issue.kind, OptionIssueKind::FileInvalid);
+    assert_eq!(issue.keys, vec!["api_key_file".to_owned()]);
+}
+
+/// Verify secret file issues are ignored when options are resolved without validation.
+#[test]
+fn shared_options_partial_resolve_without_validation_api_key_file_missing() {
+    // Arrange
+    let partial = SharedOptionsPartial {
+        api_key_file: Some(PathBuf::from("/no/such/secret/api_key")),
+        ..SharedOptionsPartial::default()
+    };
+
+    // Act
+    let resolved = partial.resolve_without_validation();
+
+    // Assert
+    assert_eq!(resolved.api_key, "");
+}
+
+/// Verify reading secret files a second time does not report a conflict.
+#[test]
+fn shared_options_partial_resolve_file_secrets_twice() {
+    // Arrange
+    let dir = TempDirectory::create("shared_options_partial_resolve_file_secrets_twice");
+    let path = dir.join("api_key");
+    write(&path, "secret\n").expect("should write secret file");
+    let mut partial = SharedOptionsPartial {
+        api_key_file: Some(path),
+        ..SharedOptionsPartial::default()
+    };
+    let first = partial.resolve_file_secrets();
+
+    // Act
+    let second = partial.resolve_file_secrets();
+
+    // Assert
+    assert_eq!(first, Vec::new());
+    assert_eq!(second, Vec::new());
+    assert_eq!(partial.api_key, Some("secret".to_owned()));
+}
+
+/// Verify `indexer` and `indexer_url` are derived from an `announce_url_file`.
+#[test]
+fn shared_options_partial_resolve_announce_url_file() {
+    // Arrange
+    let dir = TempDirectory::create("shared_options_partial_resolve_announce_url_file");
+    let path = dir.join("announce_url");
+    let announce_url = format!("{RED_TRACKER_URL}/abc/announce");
+    write(&path, format!("{announce_url}\n")).expect("should write secret file");
+    let partial = SharedOptionsPartial {
+        announce_url: None,
+        announce_url_file: Some(path),
+        ..valid_shared_options_with_output(".")
+    };
+
+    // Act
+    let resolved = partial.resolve().expect("should resolve");
+
+    // Assert
+    assert_eq!(resolved.announce_url, announce_url);
+    assert_eq!(resolved.indexer, "red");
+    assert_eq!(resolved.indexer_url, RED_URL);
+}
+
+/// Verify a CLI `api_key` and a YAML `api_key_file` conflict.
+#[test]
+fn shared_options_partial_resolve_api_key_conflict() {
+    // Arrange
+    let mut cli = valid_shared_options_with_output(".");
+    let yaml = SharedOptionsPartial {
+        api_key_file: Some(PathBuf::from("/run/secrets/api_key")),
+        ..SharedOptionsPartial::default()
+    };
+    cli.merge(yaml);
+
+    // Act
+    let errors = cli.resolve().expect_err("should reject conflict");
+
+    // Assert
+    assert_eq!(
+        errors,
+        vec![OptionIssue::conflict("api_key", "api_key_file")]
+    );
+}
+
+/// Verify `qbit_password_file` is read into the optional `qbit_password`.
+#[test]
+fn qbit_options_partial_resolve_qbit_password_file() {
+    // Arrange
+    let dir = TempDirectory::create("qbit_options_partial_resolve_qbit_password_file");
+    let path = dir.join("qbit_password");
+    write(&path, "hunter2\n").expect("should write secret file");
+    let partial = QbitOptionsPartial {
+        qbit_url: Some("http://127.0.0.1:8080".to_owned()),
+        qbit_username: Some("user".to_owned()),
+        qbit_password_file: Some(path),
+        ..QbitOptionsPartial::default()
+    };
+
+    // Act
+    let resolved = partial.resolve().expect("should resolve");
+
+    // Assert
+    assert_eq!(resolved.qbit_password, Some("hunter2".to_owned()));
+}
+
+/// Verify the cross config reads its own `api_key_file`.
+#[test]
+fn cross_config_options_load_shared_options_api_key_file() {
+    // Arrange
+    let dir = TempDirectory::create("cross_config_options_load_shared_options_api_key_file");
+    let secret_path = dir.join("api_key");
+    write(&secret_path, "cross_secret\n").expect("should write secret file");
+    let config_path = dir.join("cross.yml");
+    let yaml = format!(
+        "indexer: ops\nindexer_url: https://example.com\napi_key_file: {}\n",
+        secret_path.display()
+    );
+    write(&config_path, yaml).expect("should write cross config");
+    let options = CrossConfigOptions {
+        cross_config: Some(config_path),
+    };
+
+    // Act
+    let shared = options
+        .load_shared_options()
+        .expect("should load cross config");
+
+    // Assert
+    assert_eq!(shared.api_key, "cross_secret");
+}
+
+/// Verify a missing `api_key_file` in the cross config reports the file, not an empty key.
+#[test]
+fn cross_config_options_load_shared_options_api_key_file_missing() {
+    // Arrange
+    let dir =
+        TempDirectory::create("cross_config_options_load_shared_options_api_key_file_missing");
+    let secret_path = PathBuf::from("/no/such/secret/api_key");
+    let config_path = dir.join("cross.yml");
+    let yaml = format!(
+        "indexer: ops\nindexer_url: https://example.com\napi_key_file: {}\n",
+        secret_path.display()
+    );
+    write(&config_path, yaml).expect("should write cross config");
+    let options = CrossConfigOptions {
+        cross_config: Some(config_path),
+    };
+
+    // Act
+    let issue = options
+        .load_shared_options()
+        .expect_err("should reject missing file");
+
+    // Assert
+    assert_eq!(
+        issue,
+        OptionIssue::file_not_found("api_key_file", &secret_path)
+    );
 }

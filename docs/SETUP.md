@@ -114,6 +114,41 @@ target:
 verbosity: debug
 ```
 
+## Secret files
+
+Keep secrets out of `config.yml` by reading them from files instead.
+
+Each secret option has a `_file` variant:
+
+- `announce_url_file`
+- `api_key_file`
+- `qbit_url_file`
+- `qbit_password_file`
+
+```yaml
+announce_url_file: /run/secrets/announce_url
+api_key_file: /run/secrets/api_key
+```
+
+Set either the option or its `_file` variant, not both. `~` isn't expanded in `_file` paths, so use an absolute path.
+
+With Docker Compose, secrets are mounted at `/run/secrets/<NAME>`:
+
+```yaml
+services:
+  caesura:
+    image: ghcr.io/rogueoneecho/caesura
+    secrets:
+    - announce_url
+    - api_key
+
+secrets:
+  announce_url:
+    file: ./secrets/announce_url
+  api_key:
+    file: ./secrets/api_key
+```
+
 ## Torrent client integration
 
 The qui or qBittorrent API can be used for queuing and injecting torrents.

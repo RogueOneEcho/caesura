@@ -4,6 +4,7 @@ use super::docs::field_default_to_string;
 use super::parse::{ParsedField, StructOptions};
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
+use std::iter;
 use syn::Ident;
 
 /// Generate field definitions for the partial struct.
@@ -18,15 +19,30 @@ pub fn generate_partial_fields(fields: &[ParsedField]) -> TokenStream2 {
         let partial_type = get_partial_type(f);
         let arg_attr = generate_arg_attr(f);
         let serde_attr = generate_serde_attr(f);
+        let file_field = generate_file_field(f);
         quote! {
             #(#doc_attrs)*
             #default_doc_attr
             #arg_attr
             #serde_attr
             pub #ident: #partial_type,
+            #file_field
         }
     });
     quote! { #(#field_defs)* }
+}
+
+/// Generate the `<field>_file` partial field for a field marked `#[options(file)]`.
+fn generate_file_field(f: &ParsedField) -> Option<TokenStream2> {
+    let file_ident = f.get_file_ident()?;
+    let flag = file_ident.to_string().replace('_', "-");
+    let summary = format!(" Path to a file containing `{}`.", f.ident);
+    Some(quote! {
+        #[doc = #summary]
+        #[arg(long = #flag)]
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+        pub #file_ident: Option<::std::path::PathBuf>,
+    })
 }
 
 /// Partial-struct type for a field.
@@ -84,14 +100,16 @@ fn generate_serde_attr(f: &ParsedField) -> TokenStream2 {
 
 /// Generate the `merge` method for [`OptionsPartialContract`].
 pub fn generate_merge_impl(fields: &[ParsedField]) -> TokenStream2 {
-    let merge_stmts = fields.iter().map(|f| {
-        let ident = &f.ident;
-        quote! {
-            if self.#ident.is_none() {
-                self.#ident = other.#ident;
+    let merge_stmts = fields
+        .iter()
+        .flat_map(|f| iter::once(f.ident.clone()).chain(f.get_file_ident()))
+        .map(|ident| {
+            quote! {
+                if self.#ident.is_none() {
+                    self.#ident = other.#ident;
+                }
             }
-        }
-    });
+        });
     quote! {
         fn merge(&mut self, other: Self) {
             #(#merge_stmts)*
@@ -115,10 +133,11 @@ pub fn generate_resolve_impl(
     _struct_opts: &StructOptions,
 ) -> ResolveImpl {
     let has_default_fn = fields.iter().any(|f| f.default_fn.is_some());
+    let has_file = fields.iter().any(|f| f.is_file);
     let field_bindings = fields.iter().map(generate_field_binding);
     let required_checks = generate_required_checks(fields);
     let field_inits = fields.iter().map(generate_field_init);
-    let self_param = if has_default_fn {
+    let self_param = if has_default_fn || has_file {
         quote! { mut self }
     } else {
         quote! { self }
@@ -128,10 +147,26 @@ pub fn generate_resolve_impl(
     } else {
         quote! {}
     };
+    let resolve_file_secrets_method = generate_resolve_file_secrets_method(fields);
+    let resolve_file_secrets_call = if has_file {
+        quote! {
+            let file_secret_issues = self.resolve_file_secrets();
+            if validate {
+                for issue in file_secret_issues {
+                    validator.push(issue);
+                }
+            }
+        }
+    } else {
+        quote! {}
+    };
     let inherent = quote! {
         impl #partial_name {
+            #resolve_file_secrets_method
+
             fn resolve_internal(#self_param, validate: bool) -> ::std::result::Result<#struct_name, ::std::vec::Vec<::caesura_options::OptionIssue>> {
                 let mut validator = ::caesura_options::OptionsValidator::new();
+                #resolve_file_secrets_call
                 #defaults_binding
                 #(#field_bindings)*
                 #required_checks
@@ -163,6 +198,37 @@ pub fn generate_resolve_impl(
     }
 }
 
+/// Generate the `resolve_file_secrets` method for fields marked `#[options(file)]`.
+///
+/// - Returns nothing if no field is marked `#[options(file)]`
+fn generate_resolve_file_secrets_method(fields: &[ParsedField]) -> Option<TokenStream2> {
+    let reads: Vec<TokenStream2> = fields
+        .iter()
+        .filter_map(|f| {
+            let file_ident = f.get_file_ident()?;
+            let ident = &f.ident;
+            let name = ident.to_string();
+            Some(quote! {
+                ::caesura_options::resolve_file_secret(#name, &mut self.#ident, &mut self.#file_ident)
+            })
+        })
+        .collect();
+    if reads.is_empty() {
+        return None;
+    }
+    Some(quote! {
+        /// Replace each `<field>_file` path with the contents of its file, stored in `<field>`.
+        ///
+        /// - Returns an issue for each file that conflicts, is missing, or can't be read
+        pub fn resolve_file_secrets(&mut self) -> ::std::vec::Vec<::caesura_options::OptionIssue> {
+            [#(#reads),*]
+                .into_iter()
+                .filter_map(::std::result::Result::err)
+                .collect()
+        }
+    })
+}
+
 /// Generate a let binding for a field, applying `default_fn` if present.
 fn generate_field_binding(f: &ParsedField) -> TokenStream2 {
     let ident = &f.ident;
@@ -178,9 +244,18 @@ fn generate_required_checks(fields: &[ParsedField]) -> TokenStream2 {
     let checks = fields.iter().filter(|f| f.is_required).map(|f| {
         let ident = &f.ident;
         let name = ident.to_string();
+        let check = if let Some(file_ident) = f.get_file_ident() {
+            quote! {
+                validator.check_set_or_file(#name, &#ident, self.#file_ident.as_deref());
+            }
+        } else {
+            quote! {
+                validator.check_set(#name, &#ident);
+            }
+        };
         quote! {
             if validate {
-                validator.check_set(#name, &#ident);
+                #check
             }
         }
     });

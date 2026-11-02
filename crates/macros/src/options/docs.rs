@@ -3,6 +3,7 @@
 use super::parse::ParsedField;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
+use std::iter;
 use syn::{Attribute, Expr, ExprLit, GenericArgument, Ident, Lit, Meta, PathArguments, Type};
 
 /// Generate the `doc_metadata` function for documentation generation.
@@ -13,14 +14,14 @@ pub fn generate_doc_metadata(
 ) -> TokenStream2 {
     let struct_name_str = struct_name.to_string();
     let struct_description = extract_doc_string(struct_attrs);
-    let field_docs = fields.iter().map(|f| {
+    let field_docs = fields.iter().flat_map(|f| {
         let config_key = f.ident.to_string();
         let cli_flag = generate_cli_flag(f);
         let field_type = type_to_display_string(&f.ty);
         let description = extract_doc_string(&f.doc_attrs);
         let default_value_expr = generate_default_value_expr(f);
         let default_doc_expr = generate_default_doc_expr(f);
-        quote! {
+        let field_doc = quote! {
             ::caesura_options::FieldDoc {
                 config_key: #config_key,
                 cli_flag: #cli_flag,
@@ -29,7 +30,8 @@ pub fn generate_doc_metadata(
                 default_doc: #default_doc_expr,
                 description: #description,
             }
-        }
+        };
+        iter::once(field_doc).chain(generate_file_field_doc(f))
     });
 
     quote! {
@@ -45,6 +47,24 @@ pub fn generate_doc_metadata(
             }
         }
     }
+}
+
+/// Generate the `FieldDoc` for the `<field>_file` option of a field marked `#[options(file)]`.
+fn generate_file_field_doc(f: &ParsedField) -> Option<TokenStream2> {
+    let file_ident = f.get_file_ident()?;
+    let config_key = file_ident.to_string();
+    let cli_flag = format!("--{}", config_key.replace('_', "-"));
+    let description = format!("Path to a file containing `{}`.", f.ident);
+    Some(quote! {
+        ::caesura_options::FieldDoc {
+            config_key: #config_key,
+            cli_flag: #cli_flag,
+            field_type: "Option<PathBuf>",
+            default_value: ::std::option::Option::None,
+            default_doc: ::std::option::Option::None,
+            description: #description,
+        }
+    })
 }
 
 /// Generate the CLI flag string for documentation.

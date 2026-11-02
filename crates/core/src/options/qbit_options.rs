@@ -16,6 +16,7 @@ pub struct QbitOptions {
     /// - `http://localhost:7476/proxy/YOUR_CLIENT_PROXY_KEY`
     /// - `https://qui.example.com/proxy/YOUR_CLIENT_PROXY_KEY`
     #[arg(long)]
+    #[options(file)]
     pub qbit_url: Option<String>,
 
     /// qBittorrent username.
@@ -28,6 +29,7 @@ pub struct QbitOptions {
     ///
     /// Not required when using qui reverse proxy.
     #[arg(long)]
+    #[options(file)]
     pub qbit_password: Option<String>,
 }
 
@@ -44,10 +46,10 @@ impl QbitOptions {
 
     /// Push [`OptionIssue`] violations for missing connection fields.
     pub(crate) fn validate_connection(&self, validator: &mut OptionsValidator) {
-        validator.check_set("qbit_url", &self.qbit_url);
+        validator.check_set_or_file("qbit_url", &self.qbit_url, None);
         if self.requires_credentials() {
             validator.check_set("qbit_username", &self.qbit_username);
-            validator.check_set("qbit_password", &self.qbit_password);
+            validator.check_set_or_file("qbit_password", &self.qbit_password, None);
         }
     }
 

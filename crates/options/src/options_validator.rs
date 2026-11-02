@@ -1,6 +1,7 @@
 //! Validator helper for collecting [`OptionIssue`]s.
 
 use crate::OptionIssue;
+use crate::resolve_file_secret::get_file_option_id;
 use colored::Colorize;
 use std::path::Path;
 
@@ -50,6 +51,15 @@ impl OptionsValidator {
     pub fn check_set<T>(&mut self, id: &str, value: &Option<T>) {
         if value.is_none() {
             self.issues.push(OptionIssue::required(id));
+        }
+    }
+
+    /// Push `RequiredOneOf` for `id` and `<id>_file` if neither `value` nor `file` is set.
+    pub fn check_set_or_file<T>(&mut self, id: &str, value: &Option<T>, file: Option<&Path>) {
+        if value.is_none() && file.is_none() {
+            let file_id = get_file_option_id(id);
+            self.issues
+                .push(OptionIssue::required_one_of(&[id, &file_id]));
         }
     }
 

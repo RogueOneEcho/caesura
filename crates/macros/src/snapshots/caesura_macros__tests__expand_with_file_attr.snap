@@ -1,0 +1,165 @@
+---
+source: crates/macros/src/tests.rs
+expression: output
+---
+/// Partial options struct with optional fields for CLI/YAML parsing.
+#[derive(
+    ::clap::Args,
+    ::std::clone::Clone,
+    ::std::fmt::Debug,
+    ::std::default::Default,
+    ::serde::Deserialize,
+    ::serde::Serialize
+)]
+pub struct SecretOptionsPartial {
+    /// Required secret
+    #[arg(long = "token")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub token: Option<String>,
+    /// Path to a file containing `token`.
+    #[arg(long = "token-file")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub token_file: Option<::std::path::PathBuf>,
+    /// Optional secret
+    #[arg(long = "password")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub password: Option<String>,
+    /// Path to a file containing `password`.
+    #[arg(long = "password-file")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub password_file: Option<::std::path::PathBuf>,
+}
+impl SecretOptionsPartial {
+    /// Replace each `<field>_file` path with the contents of its file, stored in `<field>`.
+    ///
+    /// - Returns an issue for each file that conflicts, is missing, or can't be read
+    pub fn resolve_file_secrets(
+        &mut self,
+    ) -> ::std::vec::Vec<::caesura_options::OptionIssue> {
+        [
+            ::caesura_options::resolve_file_secret(
+                "token",
+                &mut self.token,
+                &mut self.token_file,
+            ),
+            ::caesura_options::resolve_file_secret(
+                "password",
+                &mut self.password,
+                &mut self.password_file,
+            ),
+        ]
+            .into_iter()
+            .filter_map(::std::result::Result::err)
+            .collect()
+    }
+    fn resolve_internal(
+        mut self,
+        validate: bool,
+    ) -> ::std::result::Result<
+        SecretOptions,
+        ::std::vec::Vec<::caesura_options::OptionIssue>,
+    > {
+        let mut validator = ::caesura_options::OptionsValidator::new();
+        let file_secret_issues = self.resolve_file_secrets();
+        if validate {
+            for issue in file_secret_issues {
+                validator.push(issue);
+            }
+        }
+        let token = self.token;
+        let password = self.password;
+        if validate {
+            validator.check_set_or_file("token", &token, self.token_file.as_deref());
+        }
+        let resolved = SecretOptions {
+            token: token.unwrap_or_default(),
+            password,
+        };
+        if validate {
+            resolved.validate(&mut validator);
+        }
+        let issues = validator.into_issues();
+        if issues.is_empty() {
+            ::std::result::Result::Ok(resolved)
+        } else {
+            ::std::result::Result::Err(issues)
+        }
+    }
+}
+impl ::caesura_options::OptionsPartialContract for SecretOptionsPartial {
+    type Resolved = SecretOptions;
+    fn merge(&mut self, other: Self) {
+        if self.token.is_none() {
+            self.token = other.token;
+        }
+        if self.token_file.is_none() {
+            self.token_file = other.token_file;
+        }
+        if self.password.is_none() {
+            self.password = other.password;
+        }
+        if self.password_file.is_none() {
+            self.password_file = other.password_file;
+        }
+    }
+    fn resolve_without_validation(self) -> SecretOptions {
+        self.resolve_internal(false).expect("validation disabled")
+    }
+    fn resolve(
+        self,
+    ) -> ::std::result::Result<
+        SecretOptions,
+        ::std::vec::Vec<::caesura_options::OptionIssue>,
+    > {
+        self.resolve_internal(true)
+    }
+}
+impl ::std::default::Default for SecretOptions {
+    fn default() -> Self {
+        Self {
+            token: ::std::default::Default::default(),
+            password: ::std::option::Option::None,
+        }
+    }
+}
+impl ::caesura_options::Documented for SecretOptions {
+    fn doc_metadata() -> &'static ::caesura_options::OptionsDoc {
+        static DOC: ::std::sync::LazyLock<::caesura_options::OptionsDoc> = ::std::sync::LazyLock::new(||
+        ::caesura_options::OptionsDoc {
+            name: "SecretOptions",
+            description: "",
+            fields: ::std::vec![
+                ::caesura_options::FieldDoc { config_key : "token", cli_flag : "--token",
+                field_type : "String", default_value :
+                ::std::option::Option::Some(::serde_json::to_string(& < String >
+                ::default()).unwrap()), default_doc : ::std::option::Option::None,
+                description : "Required secret", }, ::caesura_options::FieldDoc {
+                config_key : "token_file", cli_flag : "--token-file", field_type :
+                "Option<PathBuf>", default_value : ::std::option::Option::None,
+                default_doc : ::std::option::Option::None, description :
+                "Path to a file containing `token`.", }, ::caesura_options::FieldDoc {
+                config_key : "password", cli_flag : "--password", field_type :
+                "Option<String>", default_value : ::std::option::Option::None,
+                default_doc : ::std::option::Option::None, description :
+                "Optional secret", }, ::caesura_options::FieldDoc { config_key :
+                "password_file", cli_flag : "--password-file", field_type :
+                "Option<PathBuf>", default_value : ::std::option::Option::None,
+                default_doc : ::std::option::Option::None, description :
+                "Path to a file containing `password`.", }
+            ],
+        });
+        &DOC
+    }
+}
+const _: () = {
+    fn __register(
+        provider: &mut ::caesura_options::OptionsProvider,
+        services: &mut ::di::ServiceCollection,
+    ) {
+        provider.register::<SecretOptionsPartial>(services);
+    }
+    ::inventory::submit!(
+        ::caesura_options::OptionsRegistration { doc_metadata : < SecretOptions as
+        ::caesura_options::Documented > ::doc_metadata, register : __register, }
+    );
+};

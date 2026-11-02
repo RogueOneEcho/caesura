@@ -84,6 +84,24 @@ fn expand_with_custom_arg_attrs() {
     assert_snapshot!(output);
 }
 
+/// Verify macro output for `file` on a required field and an `Option` field.
+#[test]
+fn expand_with_file_attr() {
+    let output = expand_options(
+        r"
+        pub struct SecretOptions {
+            /// Required secret
+            #[options(required, file)]
+            pub token: String,
+            /// Optional secret
+            #[options(file)]
+            pub password: Option<String>,
+        }
+        ",
+    );
+    assert_snapshot!(output);
+}
+
 /// Formats generated tokens as readable Rust code using prettyplease.
 fn format_tokens(tokens: TokenStream2) -> String {
     let file = syn_parse_file(&tokens.to_string()).expect("generated code should parse");

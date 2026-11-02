@@ -10,12 +10,12 @@ pub struct SharedOptions {
     ///
     /// Examples: `https://flacsfor.me/a1b2c3d4e5f6/announce`, `https://home.opsfet.ch/a1b2c3d4e5f6/announce`
     #[arg(long)]
-    #[options(required)]
+    #[options(required, file)]
     pub announce_url: String,
 
     /// API key with torrent permissions for the indexer.
     #[arg(long)]
-    #[options(required)]
+    #[options(required, file)]
     pub api_key: String,
 
     /// ID of the tracker as it appears in the source field of a torrent.

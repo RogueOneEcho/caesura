@@ -59,6 +59,10 @@ pub fn extract_named_fields(input: &DeriveInput) -> SynResult<&Punctuated<Field,
 }
 
 /// Parsed representation of a struct field with all relevant attributes.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent parsed attribute flags"
+)]
 pub struct ParsedField {
     /// Field name.
     pub ident: Ident,
@@ -70,6 +74,10 @@ pub struct ParsedField {
     pub is_bool: bool,
     /// Whether the field is marked `#[options(required)]`.
     pub is_required: bool,
+    /// Whether the field is marked `#[options(file)]`.
+    ///
+    /// - Adds a `<field>_file` option whose file contents fill the field
+    pub is_file: bool,
     /// Static default value from `#[options(default = ...)]`.
     pub default_value: Option<Expr>,
     /// Function to compute default from `#[options(default_fn = ...)]`.
@@ -88,6 +96,15 @@ pub struct ParsedField {
     pub arg_value_name: Option<String>,
 }
 
+impl ParsedField {
+    /// Name of the generated `<field>_file` option.
+    ///
+    /// - Returns `None` if the field is not marked `#[options(file)]`
+    pub fn get_file_ident(&self) -> Option<Ident> {
+        self.is_file.then(|| format_ident!("{}_file", self.ident))
+    }
+}
+
 /// Parse a struct field into a [`ParsedField`].
 pub fn parse_field(field: &Field) -> SynResult<ParsedField> {
     let ident = field
@@ -98,6 +115,7 @@ pub fn parse_field(field: &Field) -> SynResult<ParsedField> {
     let is_option = is_option_type(&ty);
     let is_bool = is_bool_type(&ty);
     let mut is_required = false;
+    let mut is_file = false;
     let mut default_value = None;
     let mut default_fn = None;
     let mut default_doc = None;
@@ -123,6 +141,8 @@ pub fn parse_field(field: &Field) -> SynResult<ParsedField> {
                     default_doc = Some(lit.value());
                 } else if meta.path.is_ident("required") {
                     is_required = true;
+                } else if meta.path.is_ident("file") {
+                    is_file = true;
                 }
                 Ok(())
             })?;
@@ -141,6 +161,7 @@ pub fn parse_field(field: &Field) -> SynResult<ParsedField> {
         is_option,
         is_bool,
         is_required,
+        is_file,
         default_value,
         default_fn,
         default_doc,

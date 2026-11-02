@@ -33,6 +33,9 @@ pub enum OptionIssueKind {
     /// Option requires another option to be set.
     #[error("Dependency missing")]
     DependencyMissing,
+    /// Options are mutually exclusive but more than one is set.
+    #[error("Conflicting options")]
+    Conflict,
     /// URL is malformed. One or more `reason` entries describe what is wrong.
     #[error("Invalid URL")]
     UrlInvalid,
@@ -42,6 +45,9 @@ pub enum OptionIssueKind {
     /// File does not exist.
     #[error("File not found")]
     FileNotFound,
+    /// File exists but could not be read or has no usable content.
+    #[error("Invalid file")]
+    FileInvalid,
     /// Path does not exist (either file or directory accepted).
     #[error("Path not found")]
     PathNotFound,
@@ -110,6 +116,18 @@ impl OptionIssue {
         }
     }
 
+    /// Create a [`Self`] with [`OptionIssueKind::Conflict`] for `id` and `other`.
+    #[must_use]
+    pub fn conflict(id: &str, other: &str) -> Self {
+        debug_assert_snake_case(id);
+        debug_assert_snake_case(other);
+        Self {
+            keys: vec![id.to_owned(), other.to_owned()],
+            kind: OptionIssueKind::Conflict,
+            additional: Vec::new(),
+        }
+    }
+
     /// Create a [`Self`] with [`OptionIssueKind::UrlInvalid`] for `id`.
     ///
     /// - Each entry in `reasons` is appended as a separate `reason:` bullet.
@@ -147,6 +165,20 @@ impl OptionIssue {
             keys: vec![id.to_owned()],
             kind: OptionIssueKind::FileNotFound,
             additional: vec![("path".to_owned(), path.display().to_string())],
+        }
+    }
+
+    /// Create a [`Self`] with [`OptionIssueKind::FileInvalid`] for `id`.
+    #[must_use]
+    pub fn file_invalid(id: &str, path: &Path, reason: &str) -> Self {
+        debug_assert_snake_case(id);
+        Self {
+            keys: vec![id.to_owned()],
+            kind: OptionIssueKind::FileInvalid,
+            additional: vec![
+                ("path".to_owned(), path.display().to_string()),
+                ("reason".to_owned(), reason.to_owned()),
+            ],
         }
     }
 

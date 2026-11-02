@@ -18,6 +18,7 @@ impl CrossConfigOptions {
     /// - Returns [`OptionIssue::required`] if `cross_config` is not set.
     /// - Returns [`OptionIssue::file_not_found`] if the path is not a file.
     /// - Returns [`OptionIssue::config_invalid`] if the file cannot be read or parsed.
+    /// - Returns the first issue from [`SharedOptionsPartial::resolve_file_secrets`] if a secret file can't be read.
     pub fn load_shared_options(&self) -> Result<SharedOptions, OptionIssue> {
         let Some(path) = &self.cross_config else {
             return Err(OptionIssue::required("cross_config"));
@@ -28,8 +29,11 @@ impl CrossConfigOptions {
         }
         let yaml =
             read_to_string(&path).map_err(|e| OptionIssue::config_invalid(&e.to_string()))?;
-        let partial: SharedOptionsPartial =
+        let mut partial: SharedOptionsPartial =
             yaml_from_str(&yaml).map_err(|e| OptionIssue::config_invalid(&e.to_string()))?;
+        if let Some(issue) = partial.resolve_file_secrets().into_iter().next() {
+            return Err(issue);
+        }
         Ok(partial.resolve_without_validation())
     }
 }
